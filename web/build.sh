@@ -91,7 +91,9 @@ rm -f "$WHEELS"/*.whl
 ( cd "$ROOT" && rm -rf build *.egg-info && python3 -m build --wheel --outdir "$WHEELS" >/dev/null )
 
 echo "→ wcwidth wheel"
-python3 -m pip download wcwidth --no-deps --only-binary=:all: -q -d "$WHEELS"
+# `--platform any`: from 0.9 there are compiled wheels too, and pip on a Linux
+# box prefers one of those, which WebAssembly cannot load.
+python3 -m pip download wcwidth --no-deps --only-binary=:all: --platform any -q -d "$WHEELS"
 
 # Without this the page compiles the whole game from source on every visit.
 if command -v node >/dev/null; then
