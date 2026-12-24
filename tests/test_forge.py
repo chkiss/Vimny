@@ -1266,6 +1266,31 @@ def test_bolting_twice_widens_one_door_rather_than_making_two():
     assert d.level.seals[0].opens == ((4, 4), (4, 5))
 
 
+def test_widening_a_bolt_leaves_the_final_seal_naming_the_same_doors():
+    """`:final` holds the others by position, so a widened seal that moved to
+    the end of the list left the last door waiting on itself."""
+    d = DRAFT.new('Probe', rows=8, cols=30)
+    _forge_session(d, ':seal alpha\r:bolt\r'
+                      'j:seal beta\rlll:bolt\r'
+                      'jjjj:final\r'
+                      'l:seal alpha\r:bolt\r:w\r:q!\r')
+    assert [s.match for s in d.level.seals] == [('alpha',), ('beta',), ()]
+    assert d.level.seals[2].requires == (0, 1)
+    assert len(d.level.seals[0].opens) == 2
+
+
+def test_a_ranged_retune_does_not_need_something_under_the_cursor():
+    d = DRAFT.new('Probe', rows=8, cols=30)
+    _forge_session(d, 'jl:entity goblin\rvlll:entity tag=echo\r:w\r:q!\r')
+    assert [e.get('tag') for e in d.level.entities if e['kind'] == 'goblin'] == ['echo']
+
+
+def test_a_fill_length_that_is_not_a_number_is_refused_not_raised():
+    d = DRAFT.new('Probe', rows=8, cols=30)
+    _forge_session(d, 'jjvlllll:fill plain x-y\r:w\r:q!\r')
+    assert d.level.fills == []
+
+
 def test_at_colon_replaces_the_same_entity_again():
     """`.` repeats the last CHANGE; an Ex command is not one, so vim answers
     `:entity goblin` again with `@:` — and `@@` after that. Placing a row of
@@ -2158,6 +2183,18 @@ def _run_veil_roundtrip(d):
     room = F.build(_fresh.level).rooms[0]
     assert {(0, 1), (0, 2)} <= room.veiled_cells
     assert room.seals[0].unveils == ((0, 1), (0, 2))
+
+
+def test_on_open_answers_its_question():
+    import vimny.forge as FORGE
+    d, said = DRAFT.new('Probe', rows=8, cols=30), []
+    dungeon = d.build()
+    bench = FORGE.Bench(None, 'community', 'admin', d, push=said.append,
+                        live=lambda: (dungeon, dungeon.room, None, True),
+                        checkpoint=None, rebuild=None)
+    for cmd in ('on-open the way is clear', 'on-open?'):
+        assert FORGE.run(bench, cmd, cmd, False)
+    assert said[-1] == 'the way is clear'
 
 
 def test_on_open_arms_the_bolts_banner_and_the_file_carries_it():

@@ -176,17 +176,18 @@ def test_the_fallback_file_is_written_beside_the_link(term, _sandbox_submit_dir)
 # ── the gate ──────────────────────────────────────────────────────────────────
 
 def test_submit_refuses_an_invalid_draft_and_an_empty_byline():
-    """The two refusals live in `run_dungeon`'s dispatch; assert on its source
-    so a reorder that drops either one is caught. A level that does not validate
+    """The two refusals live in the forge's `:submit`; assert on its source so a
+    reorder that drops either one is caught. A level that does not validate
     cannot be finished by a stranger, and a byline is never guessed from the
     save name — it is the author's to choose."""
     import inspect
-    src = inspect.getsource(main.run_dungeon)
-    branch = src.split("cmd == 'submit'")[1][:1400]
-    assert 'Not shippable yet' in branch
-    assert '_rep.ok' in branch
-    assert '_draft.level.author.strip()' in branch
-    assert ':author <name>' in branch
+    import vimny.forge as FORGE
+    src = inspect.getsource(FORGE._submit)
+    invalid, byline, sent = (src.index(s) for s in (
+        'if not report.ok', 'elif not level.author.strip()', 'G.run_submit('))
+    assert invalid < byline < sent
+    assert 'Not shippable yet' in src
+    assert ':author <name>' in src
 
 
 def test_submit_never_opens_a_connection_itself():

@@ -215,7 +215,7 @@ def test_moving_the_cursor_does_not_cost_a_frame(term):
 def test_nothing_else_in_the_game_prints():
     """A stray print paints over a frame `paint` believes is still there."""
     root = Path(main.__file__).parent
-    files = [root / 'game.py', *(root / 'engine').glob('*.py'),
+    files = [root / 'game.py', root / 'forge.py', *(root / 'engine').glob('*.py'),
              *(p for p in (root / 'render').glob('*.py') if p.name != 'screen.py')]
     stray = [f'{p.name}:{n.lineno}' for p in files
              for n in ast.walk(ast.parse(p.read_text(encoding='utf-8')))
