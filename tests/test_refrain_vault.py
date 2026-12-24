@@ -261,7 +261,8 @@ def test_misted_text_wears_the_haze(seed, monkeypatch, capsys):
                      _dungeon=dungeon)
     frame = capsys.readouterr().out
     # The first chasm glyph ('m' of 'my', row 1 col 8) must carry mist slate.
-    hazed = (C.underwater_bg() + C.rune_ancient() + 'm' + C.normal_fg())
+    # (No reset after it: the style runs on through the rest of the word.)
+    hazed = C.underwater_bg() + C.rune_ancient() + 'm'
     assert hazed in frame, 'the chasm verse must render wearing the haze'
 
 

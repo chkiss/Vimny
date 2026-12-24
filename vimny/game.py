@@ -24,7 +24,7 @@ from collections import deque
 from pathlib import Path
 from blessed import Terminal
 import vimny.render.colors as C
-from vimny.render.renderer import render_all
+from vimny.render.renderer import render_all, blink_on as _blink_on
 import vimny.render.symbols as S
 from vimny.render.utils import inner_w as _iw
 from vimny.render.overworld import (render_overworld, build_lines, default_cursor,
@@ -5063,6 +5063,9 @@ def run_dungeon(term: Terminal, level: str, progress: dict,
     macro_pending: deque = deque()   # queued macro keystrokes awaiting playback
     macro_run_keys = 0         # keys replayed since last real keypress (recursion guard)
     _MACRO_MAX     = 10000
+    _MACRO_FRAME_SECS = 1 / 30   # least time between frames while a macro drains
+    last_frame_at  = float('-inf')   # when _render last drew (monotonic)
+    last_blink     = False     # which half of the player/entity blink it drew
     count_tutorial_shown = False
     search_return_mode = None  # visual mode to resume after a / ? search launched from it
     block_ins = None           # live <C-v> I/c: {'rows': [...], 'col': c, 'buf': typed}
@@ -5480,6 +5483,17 @@ def run_dungeon(term: Terminal, level: str, progress: dict,
         # Stone-law fog re-reveal (auto_fog rooms only): what the eye can now
         # reach — through opened doors, over water — sheds its fog per frame.
         _auto_fog_tick(dungeon.room, player.row, player.col)
+        # Mid-macro, draw at a watchable rate rather than once per replayed key.
+        # Only the DRAWING is skipped (the fog above is game state), and the
+        # frame after the last queued key always lands. A wrap buffer is exempt:
+        # drawing it is what measures the fold width gj/gk then move by.
+        nonlocal last_frame_at, last_blink
+        _now = time.monotonic()
+        if (macro_pending and _now - last_frame_at < _MACRO_FRAME_SECS
+                and not getattr(dungeon.room, 'wrap_buffer', False)):
+            return
+        last_frame_at = _now
+        last_blink = _blink_on()
         render_all(term, dungeon, player, budget, msg, **kw)
         # Glyphs still in the air from an earlier reflow, painted over the top of
         # the frame that just landed. Nothing here sleeps — the fall advances on
@@ -5979,7 +5993,8 @@ def run_dungeon(term: Terminal, level: str, progress: dict,
 
         if not key:
             water_active    = any_water and (time.time() - last_activity < _WATER_SETTLE_SECS)
-            overlap_active  = room.entity_at(player.row, player.col) is not None
+            overlap_active  = (room.entity_at(player.row, player.col) is not None
+                               and _blink_on() != last_blink)   # redraw on the flip only
             needs_render    = (message != prev_message or water_active
                                or overlap_active
                                or bool(getattr(room, '_falling', None)))

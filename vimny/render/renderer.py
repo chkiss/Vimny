@@ -96,6 +96,12 @@ _WATER_FRAMES = [
 _WATER_PERIOD   = sum(d for _, _, d in _WATER_FRAMES)  # 24.8 s
 _OVERLAP_PERIOD = 0.7   # seconds per full blink cycle (player ↔ entity under feet)
 
+
+def blink_on() -> bool:
+    """Which half of the player ↔ entity blink it is now: True shows the entity.
+    The main loop asks too, so an idle player is redrawn on the flip alone."""
+    return time.time() % _OVERLAP_PERIOD >= _OVERLAP_PERIOD / 2
+
 # ── Flame flicker ──────────────────────────────────────────────────────────────
 # kind='flame' glyphs (the Beacon Tiers' signal fire) flicker between shades
 # of yellow and orange — color only, the glyph never changes shape.
@@ -622,9 +628,7 @@ def render_all(term: Terminal, dungeon: Dungeon, player: Player,
         # Player?
         if room_r == player.row and room_c == player.col:
             ent_under  = room.entity_at(room_r, room_c)
-            show_under = ent_under and (
-                time.time() % _OVERLAP_PERIOD >= _OVERLAP_PERIOD / 2
-            )
+            show_under = ent_under and blink_on()
             if show_under:
                 return _ent_cell_str(ent_under, room, room_r, room_c, mode, floor_bg)
             # Wearing the Warden's hat shimmers the cursor with his aura.
@@ -773,15 +777,17 @@ def render_all(term: Terminal, dungeon: Dungeon, player: Player,
                 # Past the wrapped line's end → Vim '~' filler row.
                 line += C.hint_fg() + '~' + rst + base_floor_bg + ' ' * (content_w - 1) + rst
             else:
+                cells = []
                 for screen_c in range(content_w):
                     if screen_c >= wrap_w:
-                        line += base_floor_bg + ' ' + rst   # right of the fixed fold width
+                        cells.append(base_floor_bg + ' ' + rst)   # right of the fixed fold width
                         continue
                     room_c = wrap_room_col(drow, screen_c, wrap_w)
                     if room_c >= room.cols:
-                        line += base_floor_bg + ' ' + rst   # past line end on its last display row
+                        cells.append(base_floor_bg + ' ' + rst)   # past line end on its last display row
                     else:
-                        line += _cell(0, room_c)
+                        cells.append(_cell(0, room_c))
+                line += C.join_cells(cells)
             line += bfg + S.BOX_V + rst
             output.append(line)
             continue
@@ -791,12 +797,10 @@ def render_all(term: Terminal, dungeon: Dungeon, player: Player,
         if room_r >= room.rows:
             line += wall_bg + ' ' * content_w + rst
         else:
-            for screen_c in range(content_w):
-                room_c = screen_c + vc_start
-                if room_c >= room.cols:
-                    line += wall_bg + ' ' + rst
-                else:
-                    line += _cell(room_r, room_c)
+            cells = [_cell(room_r, room_c)
+                     for room_c in range(vc_start, min(vc_start + content_w, room.cols))]
+            cells += [wall_bg + ' ' + rst] * (content_w - len(cells))
+            line += C.join_cells(cells)
         line += bfg + S.BOX_V + rst
         output.append(line)
 

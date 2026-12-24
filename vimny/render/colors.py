@@ -19,6 +19,8 @@
 """Palette B — The Buffer. The dungeon IS a terminal: cold-dark backgrounds, phosphor UI,
 amber only where the wizard's world bleeds through. Stone is syntax. Data streams run cyan."""
 
+import re
+
 from blessed import Terminal
 
 _term = None
@@ -32,6 +34,7 @@ _term = None
 _fg_cache: dict = {}
 _bg_cache: dict = {}
 _cap_cache: dict = {}
+_cell_cache: dict = {}     # rendered cell → (style, glyph); see join_cells
 _CACHE_CAP = 1024          # animated hues (flame flicker) drift; don't grow unbounded
 
 
@@ -41,6 +44,7 @@ def init(term: Terminal):
     _fg_cache.clear()
     _bg_cache.clear()
     _cap_cache.clear()
+    _cell_cache.clear()
 
 def t():
     return _term
@@ -70,6 +74,41 @@ def _cap(name):
     if v is None:
         v = _cap_cache[name] = getattr(_term, name)
     return v
+
+_STYLE = re.compile(r'(?:\x1b\[[0-9;]*m|\x1b\(B|\x0f)*')
+
+def join_cells(cells) -> str:
+    """Join rendered cells, each `style + glyph + normal`, saying a style only
+    where it CHANGES. A frame is mostly runs of one style, and repeating it per
+    cell made frames several times the size — which SSH and the browser pay for
+    on every key. A cell of any other shape goes through whole."""
+    rst  = normal_fg()
+    out  = []
+    last = ''                              # the style in force; '' = reset
+    for cell in cells:
+        parts = _cell_cache.get(cell)
+        if parts is None:
+            style = _STYLE.match(cell).group()
+            glyph = cell[len(style):]
+            if glyph.endswith(rst):
+                glyph = glyph[:len(glyph) - len(rst)]
+                parts = (None, cell) if '\x1b' in glyph else (style, glyph)
+            else:
+                parts = (None, cell)
+            if len(_cell_cache) >= _CACHE_CAP:
+                _cell_cache.clear()
+            _cell_cache[cell] = parts
+        style, glyph = parts
+        if style is None:
+            out.append(rst + glyph + rst)
+            last = ''
+            continue
+        if style != last:
+            out.append(rst + style)
+            last = style
+        out.append(glyph)
+    out.append(rst)
+    return ''.join(out)
 
 # Color helpers — call after init()
 def wall_bg():       return _obg(12, 12, 20)       # void-black, screen off
