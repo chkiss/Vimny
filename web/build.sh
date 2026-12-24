@@ -93,6 +93,15 @@ rm -f "$WHEELS"/*.whl
 echo "→ wcwidth wheel"
 python3 -m pip download wcwidth --no-deps --only-binary=:all: -q -d "$WHEELS"
 
+# Without this the page compiles the whole game from source on every visit.
+if command -v node >/dev/null; then
+  echo "→ bytecode"
+  node "$ROOT/web/precompile.mjs" "$VENDOR/pyodide" "$WHEELS"/*.whl
+else
+  echo "→ bytecode SKIPPED: no node on this box. The game will work, but every"
+  echo "  visit will start about 2 seconds slower."
+fi
+
 # The `build` id is what the service worker keys its cache on: a new one throws
 # the old cache away wholesale, so a rebuild can never leave a visitor running
 # yesterday's boot.py against today's wheel.

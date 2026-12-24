@@ -20,6 +20,7 @@ once the page loads, everything happens in the tab.
 | `web/subset_fonts.py` | Cuts three fonts down to the characters Vimny draws. |
 | `web/sw.js` | Service worker: makes the second visit work with no network. |
 | `web/serve.py` | Dev server with the two headers this needs. |
+| `web/precompile.mjs` | Puts bytecode in the wheels at build time. Needs `node`; without it the build works but every visit starts about 2 seconds slower. |
 
 Three things make it work, and each is the answer to a problem that has no
 smaller answer:
