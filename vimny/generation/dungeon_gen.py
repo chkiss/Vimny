@@ -707,7 +707,8 @@ def _tile_line_hall(rng, row: int, c0: int, c1: int, first_non_void: bool = True
     return runs
 
 
-def _line_jump_moves(composite, ok, r: int, c: int):
+def _line_jump_moves(composite, ok, r: int, c: int, *,
+                     first_col=_first_non_blank_col):
     """The LINE JUMPS a par solver must model: `gg`, `G`, `{n}G`.
 
     NOT named `_par_*`: everything with that prefix in this module is ONE
@@ -734,11 +735,14 @@ def _line_jump_moves(composite, ok, r: int, c: int):
 
     Line N is grid row `first_standable_row() + N - 1` (the bordering walls are
     not lines), and a count costs its digits plus the key.
+
+    `first_col(composite, row)` is where a jump lands on a row. A solver that
+    asks for every state of a room it never changes can pass a memoized one.
     """
     base  = composite.first_standable_row()
     lines = []
     for row in range(base, composite.rows):
-        col = _first_non_blank_col(composite, row)
+        col = first_col(composite, row)
         if col is not None and ok(row, col):
             lines.append((row, col))
     if not lines:
@@ -8701,6 +8705,14 @@ def _par_runic_archives(composite, return_path=False,
                 return (tr, lp)
         return None
 
+    # The room stands still while it is being solved, so each row's landing
+    # column is asked once, not once per state (this was most of the build).
+    _landing: dict = {}
+    def _first_col(room, row):
+        if row not in _landing:
+            _landing[row] = _first_non_blank_col(room, row)
+        return _landing[row]
+
     start = (entry[0], entry[1], 0, 0)
     dist  = {start: 0}
     prev  = {start: None}
@@ -8755,7 +8767,8 @@ def _par_runic_archives(composite, return_path=False,
 
         # gg / G / {n}G — the line jumps, under this solver's own door state
         for jr, jc, jcost, jlbl in _line_jump_moves(
-                composite, lambda rr, cc: _ok(rr, cc, do), r, c):
+                composite, lambda rr, cc: _ok(rr, cc, do), r, c,
+                first_col=_first_col):
             _try((jr, jc, hk, do), jcost, jlbl)
 
         # $: scan right to last passable cell
