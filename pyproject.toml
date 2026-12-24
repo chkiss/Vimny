@@ -35,6 +35,11 @@ Repository    = "https://github.com/chkiss/Vimny"
 Issues        = "https://github.com/chkiss/Vimny/issues"
 "Level shelf" = "https://github.com/chkiss/vimny-levels"
 
+[project.optional-dependencies]
+# What `addopts` below assumes is installed. CI installs this extra, so a plugin
+# added there and not here fails the push rather than the release.
+test = ["pytest", "pytest-xdist"]
+
 [project.scripts]
 vimny = "vimny.game:main"
 

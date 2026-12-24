@@ -33,10 +33,11 @@ jobs:
           python-version: "3.12"
 
       - name: Install build tooling
-        run: python -m pip install --upgrade pip build twine pytest
+        run: python -m pip install --upgrade pip build twine
 
-      - name: Install Vimny and its real dependency set
-        run: python -m pip install .
+      # The `test` extra carries the plugins pyproject's `addopts` needs.
+      - name: Install Vimny, its real dependency set and its test tools
+        run: python -m pip install ".[test]"
 
       - name: Run the suite
         run: python -m pytest -q
