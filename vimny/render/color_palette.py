@@ -29,6 +29,7 @@ from blessed import Terminal
 from vimny.engine.player import Player
 import vimny.render.colors as C
 import vimny.render.symbols as S
+import vimny.render.screen as SCREEN
 from vimny.render.utils import inner_w as _iw, heart_counts as _hc, print_size_notice
 
 _SWATCH = '███████'
@@ -343,5 +344,5 @@ def render_color_palette(
 
     if print_size_notice(term):
         return scroll_offset
-    print(term.home + term.clear + '\n'.join(out), end='', flush=True)
+    SCREEN.put(term.home + term.clear + '\n'.join(out))
     return scroll_offset

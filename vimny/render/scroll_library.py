@@ -28,6 +28,7 @@ from vimny.engine.player import Player
 import vimny.render.colors as C
 import vimny.render.symbols as S
 import vimny.render.netrw_chrome as NC
+import vimny.render.screen as SCREEN
 from vimny.content.scrolls import SCROLL_CATALOG, RELIC_SCROLL_IDS
 from vimny.content.blessings import BLESSING_CATALOG
 from vimny.render.utils import inner_w as _iw, subtree_lines, tree_glyph, print_size_notice
@@ -223,5 +224,5 @@ def render_scroll_library(
 
     if print_size_notice(term):
         return scroll_offset
-    print(term.home + term.clear + '\n'.join(out), end='', flush=True)
+    SCREEN.put(term.home + term.clear + '\n'.join(out))
     return scroll_offset

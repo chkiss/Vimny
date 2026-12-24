@@ -26,6 +26,7 @@ from blessed import Terminal
 import vimny.render.colors as C
 from vimny.render.renderer import render_all, blink_on as _blink_on
 import vimny.render.symbols as S
+import vimny.render.screen as SCREEN
 from vimny.render.utils import inner_w as _iw
 from vimny.render.overworld import (render_overworld, build_lines, default_cursor,
                               line_search_text)
@@ -546,7 +547,7 @@ def _show_reliquary_scroll(term: Terminal, iw: int, game_h: int,
     # Center on the actual box height so the box tracks any added/removed lines.
     row_off = 3 + max(0, (game_h - len(lines)) // 2)
     for i, line in enumerate(lines):
-        print(term.move_yx(row_off + i, col_off) + line, end='', flush=True)
+        SCREEN.put(term.move_yx(row_off + i, col_off) + line)
 
     term.inkey()
 
@@ -598,7 +599,7 @@ def _prompt_horse_name(term: Terminal, iw: int, game_h: int) -> str:
         ]
         row_off = 3 + max(0, (game_h - len(lines)) // 2)
         for i, line in enumerate(lines):
-            print(term.move_yx(row_off + i, col_off) + line, end='', flush=True)
+            SCREEN.put(term.move_yx(row_off + i, col_off) + line)
 
         key = term.inkey()
         raw = str(key) if not key.is_sequence else ''
@@ -1047,7 +1048,7 @@ def _pick_entity(term: Terminal, iw: int, game_h: int, custom=()) -> str:
         lines.append(edge + '╚' + sep_h + '╝' + rst)
         row_off = 3 + max(0, (game_h - len(lines)) // 2)
         for i, line in enumerate(lines):
-            print(term.move_yx(row_off + i, col_off) + line, end='', flush=True)
+            SCREEN.put(term.move_yx(row_off + i, col_off) + line)
 
     def read_value(current):
         """Type a field's value. Enter commits, Esc keeps what was there."""
@@ -1206,7 +1207,7 @@ def _pick_one(term: Terminal, iw: int, game_h: int,
         lines.append(edge + '╚' + sep_h + '╝' + rst)
         row_off = 3 + max(0, (game_h - len(lines)) // 2)
         for i, line in enumerate(lines):
-            print(term.move_yx(row_off + i, col_off) + line, end='', flush=True)
+            SCREEN.put(term.move_yx(row_off + i, col_off) + line)
 
         key = term.inkey()
         raw = str(key) if not key.is_sequence else ''
@@ -1285,7 +1286,7 @@ def _pick_many(term: Terminal, iw: int, game_h: int,
         lines.append(edge + '╚' + sep_h + '╝' + rst)
         row_off = 3 + max(0, (game_h - len(lines)) // 2)
         for i, line in enumerate(lines):
-            print(term.move_yx(row_off + i, col_off) + line, end='', flush=True)
+            SCREEN.put(term.move_yx(row_off + i, col_off) + line)
 
         key = term.inkey()
         raw = str(key) if not key.is_sequence else ''
@@ -1465,7 +1466,7 @@ def _render_standard_scroll(term: Terminal, iw: int, game_h: int, content: dict,
     # Center on the actual box height so the box tracks any added/removed lines.
     row_off = 3 + max(0, (game_h - len(lines)) // 2)
     for i, line in enumerate(lines):
-        print(term.move_yx(row_off + i, col_off) + line, end='', flush=True)
+        SCREEN.put(term.move_yx(row_off + i, col_off) + line)
     term.inkey()
 
 
@@ -1534,9 +1535,9 @@ def _plain_box(term: Terminal, iw: int, game_h: int, texts, *,
               edge + '╚' + sep_h + '╝' + rst]
 
     row_off = 3 + max(0, (game_h - len(lines)) // 2)
-    print(term.home + term.clear, end='')
+    SCREEN.put(term.home + term.clear)
     for i, line in enumerate(lines):
-        print(term.move_yx(row_off + i, col_off) + line, end='', flush=True)
+        SCREEN.put(term.move_yx(row_off + i, col_off) + line)
     return term.inkey()
 
 
@@ -1729,9 +1730,9 @@ def _unlock_animation(term: Terminal, room, player,
     rst  = term.normal
     fbg  = C.floor_bg()
     glyph = icon if icon is not None else S.KEY
-    print(term.move_yx(scr_r, scr_c) + fbg + key_clr + glyph + rst, end='', flush=True)
+    SCREEN.put(term.move_yx(scr_r, scr_c) + fbg + key_clr + glyph + rst)
     time.sleep(0.35)
-    print(term.move_yx(scr_r, scr_c) + fbg + '  ' + rst, end='', flush=True)
+    SCREEN.put(term.move_yx(scr_r, scr_c) + fbg + '  ' + rst)
     time.sleep(0.08)
 
 
@@ -1766,8 +1767,8 @@ def _sc_twinkle_animation(term, room, player, moved, iw: int, game_h: int) -> No
         for k, ch in enumerate(text):
             sc = c0 + k - vc + 1 + gut
             if 1 <= sc < 1 + iw:
-                print(term.move_yx(sr, sc) + _cell_bg(rr, c0 + k) + clr + ch
-                      + term.normal, end='', flush=True)
+                SCREEN.put(term.move_yx(sr, sc) + _cell_bg(rr, c0 + k) + clr + ch
+                           + term.normal)
 
     dim_green = term.dim + C.rune_verdant()
     # ── beat 1: slide each plaque from old row → new row, clearing the trail ──
@@ -1830,8 +1831,7 @@ def _explosion_animation(term, room, expl_r, expl_c, scr_r, scr_c, iw, game_h):
                 sr, sc = scr_r + dr, scr_c + dc
                 if not (3 <= sr < 3 + game_h and 1 <= sc < 1 + iw):
                     continue
-                print(term.move_yx(sr, sc) + color + '*' + term.normal,
-                      end='', flush=True)
+                SCREEN.put(term.move_yx(sr, sc) + color + '*' + term.normal)
         time.sleep(delay)
 
 
@@ -1877,7 +1877,7 @@ def _play_falls(term, cells, hot, cold):
     for color, sym in _fall_frames(term, hot, cold):
         out = ''.join(term.move_yx(sr, sc) + color + sym + term.normal
                       for (sr, sc) in cells)
-        print(out, end='', flush=True)
+        SCREEN.put(out)
         time.sleep(_FALL_FRAME_S)
 
 
@@ -1914,7 +1914,7 @@ def _draw_falls(term, room, player) -> bool:
                 + color + sym + term.normal for (r, c) in fall['cells']]
     room._falling = still
     if out:
-        print(''.join(out), end='', flush=True)
+        SCREEN.put(''.join(out))
     return bool(still)
 
 
@@ -2041,7 +2041,7 @@ def _draw_victory_banner(term, iw, center, banner_rows, row_colors, bg_at):
         out = term.move_yx(term_r, 1)
         for j, ch in enumerate(content):
             out += bg_at(term_r, 1 + j) + col + ch
-        print(out + term.normal, end='', flush=True)
+        SCREEN.put(out + term.normal)
 
 
 def _fireworks_animation(term, iw, dungeon, player):
@@ -2093,8 +2093,8 @@ def _fireworks_animation(term, iw, dungeon, player):
                 rr = br + dr * (1 + frame // 5)
                 cc = bc_ + dc * (1 + frame // 4)
                 if 3 <= rr < h - 3 and 1 <= cc < iw:
-                    print(term.move_yx(rr, cc) + bg_at(rr, cc) + color + sc + term.normal,
-                          end='', flush=True)
+                    SCREEN.put(term.move_yx(rr, cc) + bg_at(rr, cc) + color + sc
+                               + term.normal)
         _banner(frame)
         if term.inkey(timeout=0.1):    # any key skips (the key is absorbed here)
             return
@@ -2157,8 +2157,7 @@ def _starfield_victory(term, iw, dungeon, player, level):
             else:       lvl = None       # dark this frame (the shimmer)
             ch = ' ' if lvl is None else glyphs[lvl]
             fg = ''  if lvl is None else palette[hue][lvl]
-            print(term.move_yx(sr, sc) + bg_at(sr, sc) + fg + ch + term.normal,
-                  end='', flush=True)
+            SCREEN.put(term.move_yx(sr, sc) + bg_at(sr, sc) + fg + ch + term.normal)
         _draw_victory_banner(term, iw, center, banner_rows, [title_col, sub_col], bg_at)
         _draw_victory_banner(term, iw, hint_row, [hint], [hint_col], bg_at)
         frame += 1
@@ -11235,10 +11234,10 @@ def run_overworld(term: Terminal, player: Player, progress: dict,
             renaming=renaming, naming_new=naming_new,
             scroll_offset=nav.scroll_offset, col=nav.col())
         nav.scroll_offset = scroll
-        print(term.move_yx(cy, cx) + (term.cvvis or term.cnorm), end='', flush=True)  # blinking cursor
+        SCREEN.cursor(term.move_yx(cy, cx) + (term.cvvis or term.cnorm))   # blinking cursor
 
     def _done(result):
-        print(term.civis, end='', flush=True)   # re-hide the cursor for the dungeon
+        SCREEN.cursor(term.civis)   # re-hide the cursor for the dungeon
         return result
 
     _render()
@@ -11425,7 +11424,7 @@ def main():
     player    = Player()
     progress: dict = {}
 
-    with term.fullscreen(), term.cbreak(), term.hidden_cursor():
+    with term.fullscreen(), term.cbreak(), term.hidden_cursor(), SCREEN.session():
         start_level = args.level  # None → show title then overworld
 
         # Show title screen unless jumping straight to a level for debugging.

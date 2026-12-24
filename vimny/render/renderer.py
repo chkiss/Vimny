@@ -29,6 +29,7 @@ from vimny.engine.budget import Budget
 from vimny.engine import tape as _tape
 import vimny.render.colors as C
 import vimny.render.symbols as S
+import vimny.render.screen as SCREEN
 from vimny.render.utils import (inner_w as _inner_w, heart_counts, hearts_plain,
                                 hearts_colored, print_size_notice)
 from vimny.render.hint_bar import hint_text as _hint_text
@@ -996,4 +997,4 @@ def render_all(term: Terminal, dungeon: Dungeon, player: Player,
     # ── Bottom border ──────────────────────────────────────────────────────
     output.append(border_h(S.BOX_BL, S.BOX_BR))
 
-    print(term.home + '\n'.join(output), end='', flush=True)
+    SCREEN.paint(term, output)

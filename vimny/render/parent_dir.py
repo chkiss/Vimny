@@ -23,6 +23,7 @@ from vimny.engine.player import Player
 import vimny.render.colors as C
 import vimny.render.symbols as S
 import vimny.render.netrw_chrome as NC
+import vimny.render.screen as SCREEN
 from vimny.render.utils import inner_w as _iw, print_size_notice
 
 _BASE_ENTRIES = ['saves/', 'scrolls/', 'world/']
@@ -106,4 +107,4 @@ def render_parent_dir(
 
     if print_size_notice(term):
         return
-    print(term.home + term.clear + '\n'.join(out), end='', flush=True)
+    SCREEN.put(term.home + term.clear + '\n'.join(out))

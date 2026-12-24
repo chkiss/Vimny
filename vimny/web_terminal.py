@@ -246,8 +246,7 @@ class WebTerminal:
 class _Stdout:
     """Frames reach the screen as `print(...)`, not through the terminal.
 
-    `renderer.render_all` ends in a single `print(term.home + frame, flush=True)`
-    — blessed builds escape sequences but never owns the stream. So the host has
+    `render/screen.py` ends in a plain `print(..., flush=True)` — blessed builds escape sequences but never owns the stream. So the host has
     to be handed sys.stdout as well, or it would see nothing but the alt-screen
     switch.
     """

@@ -30,6 +30,7 @@ from vimny.engine.player import Player
 import vimny.render.colors as C
 import vimny.render.symbols as S
 import vimny.render.netrw_chrome as NC
+import vimny.render.screen as SCREEN
 from vimny.content.levels import is_unlocked, level_type, key_for_slug
 from vimny.render.utils import inner_w as _iw, subtree_lines, tree_glyph, print_size_notice
 import vimny.features as FEAT
@@ -427,5 +428,5 @@ def render_overworld(term: Terminal, player: Player, progress: dict,
     # ── Bottom border ──────────────────────────────────────────────────────────
     out.append(NC.border_h(iw, bfg, rst, S.BOX_BL, S.BOX_BR))
 
-    print(term.home + pad + ('\n' + pad).join(out), end='', flush=True)
+    SCREEN.paint(term, [pad + line for line in out])
     return scroll_offset, cur_y, cur_x + len(pad)

@@ -20,6 +20,7 @@ from blessed import Terminal
 
 from vimny.render import colors as C
 from vimny.render import symbols as S
+from vimny.render import screen as SCREEN
 
 def inner_w(term: Terminal) -> int:
     """Inner playfield width: terminal width clamped to [80, 189], minus 2 borders.
@@ -49,7 +50,7 @@ def print_size_notice(term: Terminal) -> bool:
            f'This window is {w}x{h} - widen or grow it.')
     if w < len(msg) + 4 or h < 5:
         # Too cramped even for the box: one truncated line, no positioning.
-        print(msg[:max(1, w)], end='', flush=True)
+        SCREEN.put(msg[:max(1, w)])
         return True
     left = ' ' * max(0, (w - len(msg) - 4) // 2)
     top_pad = [''] * max(0, min(2, (h - 3) // 2))
@@ -58,7 +59,7 @@ def print_size_notice(term: Terminal) -> bool:
         left + S.BOX_V + ' ' + msg + ' ' + S.BOX_V,
         left + S.BOX_BL + S.BOX_H * (len(msg) + 2) + S.BOX_BR,
     ])
-    print(term.home + term.clear + frame, end='', flush=True)
+    SCREEN.put(term.home + term.clear + frame)
     return True
 
 

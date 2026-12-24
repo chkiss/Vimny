@@ -24,6 +24,7 @@ from pathlib import Path
 from blessed import Terminal
 import vimny.render.colors as C
 import vimny.render.symbols as S
+import vimny.render.screen as SCREEN
 from vimny.content.levels import LEVELS
 from vimny.render.utils import inner_w as _iw, print_size_notice
 
@@ -292,7 +293,7 @@ def _render_frame(term: Terminal, iw: int, content: list[str],
 
     if print_size_notice(term):
         return
-    print(term.home + '\n'.join(out), end='', flush=True)
+    SCREEN.paint(term, out)
 
 
 # ── Title screen ───────────────────────────────────────────────────────────────
