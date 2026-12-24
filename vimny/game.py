@@ -46,6 +46,7 @@ from vimny.engine.tape import (ESC as _TAPE_ESC, ENTER as _TAPE_ENTER,
                          SPACE as _TAPE_SPACE, CTRL_V as _TAPE_CTRL_V,
                          from_keystroke as _tape_key)
 from vimny.engine.budget import Budget
+from vimny.engine.history import History
 from vimny.engine.vim_parser import parse, parse_visual_textobj
 from vimny.engine.command_guard import (action_allowed as _action_allowed_raw,
                                   guard_message as _guard_message_raw,
@@ -5050,11 +5051,9 @@ def run_dungeon(term: Terminal, level: str, progress: dict,
     message       = ''
     msg_ttl       = 0
     cmd_start_ans: tuple = (0, False)   # (answer_pos, answer_diverged) at start of current command
-    undo_stack: list[tuple[int, int, int]] = []
-    redo_stack: list[tuple[int, int, int]] = []
+    past       = History()     # what `u` takes back in play: refunds keystrokes
+    ed_past    = History()     # what it takes back in the editor: layout only
     edit_mode  = _start_edit
-    ed_undo:   list = []
-    ed_redo:   list = []
     replace_stack: list = []   # REPLACE-mode per-char restore records (Block F)
     recording_reg = None       # register currently being recorded into, or None
     macro_buf     = ''         # keystrokes captured for the in-progress recording
@@ -5079,6 +5078,26 @@ def run_dungeon(term: Terminal, level: str, progress: dict,
     won             = False  # win animation has been triggered
     _first_written_completion = False  # set on first :w/:wq that earns ≥1 star from 0
     pending_hearts: list = []  # heart containers grabbed this run, not yet written (:w/:wq commit)
+
+    def _history() -> History:
+        """The history `u` and Ctrl-R walk right now."""
+        return ed_past if edit_mode else past
+
+    def _state(**at):
+        """Everything `u` would need to come back to this moment.
+
+        `at` is for a change that has already moved the player, or been paid
+        for: `row`/`col`/`spent` name where to come back to instead."""
+        if edit_mode:
+            snap = _ed_snapshot(room, player)
+            snap['pr'], snap['pc'] = at.get('row', snap['pr']), at.get('col', snap['pc'])
+            return snap
+        return _snapshot(room, player, budget, ans=cmd_start_ans, **at)
+
+    def _checkpoint(**at) -> None:
+        """Call before ANY change, in play or in the editor. If the change then
+        turns out to do nothing, `_history().drop()` takes this back."""
+        _history().push(_state(**at))
 
     def _commit_hearts() -> None:
         """Persist heart containers grabbed this run into progress (max_hp + the
@@ -5380,8 +5399,7 @@ def run_dungeon(term: Terminal, level: str, progress: dict,
         # so the karaoke sheet and how far along it the player is travel through
         # the door with them.
         room.answer, room.answer_pos, room.answer_diverged = tape_state
-        undo_stack.clear()                 # each room keeps its own past
-        redo_stack.clear()
+        past.clear()                       # each room keeps its own past
         # Not narration of the door — the door is on screen. What is NOT is that
         # the room behind you took its undo stack with it.
         _push('The way closes behind you — that room is past mending.')
@@ -5425,8 +5443,7 @@ def run_dungeon(term: Terminal, level: str, progress: dict,
                 dungeon.current_room += 1
                 room = dungeon.room
                 player.row, player.col = room.spawn_pos
-                undo_stack.clear()              # each chamber keeps its own past
-                redo_stack.clear()
+                past.clear()                    # each chamber keeps its own past
                 # The open passage is on screen; what is NOT is that the chambers
                 # keep separate undo stacks, so the one behind you is now final.
                 _push('The passage closes behind you — that chamber is past '
@@ -5455,8 +5472,7 @@ def run_dungeon(term: Terminal, level: str, progress: dict,
                 dungeon.current_room = 1                 # through the gate
                 room = dungeon.room
                 player.row, player.col = room.spawn_pos
-                undo_stack.clear()                       # gallery snapshots stay behind
-                redo_stack.clear()
+                past.clear()                             # gallery snapshots stay behind
                 _push('The Grandmaster withdraws before you into the arena. '
                       'His shadow does not hurry.')
         if level == 'grandmasters_sanctum' and dungeon.current_room == 1:
@@ -6228,8 +6244,7 @@ def run_dungeon(term: Terminal, level: str, progress: dict,
                         room = dungeon.room
                         player.row, player.col = room.spawn_pos
                         player.wrap = False                  # opens nowrap
-                        undo_stack.clear()                   # old snapshots belong to the arena room
-                        redo_stack.clear()
+                        past.clear()                         # old snapshots belong to the arena room
                         any_water = _room_has_water()
                         _push('You plunge into the wardenverse — it reshapes to your terminal.  '
                               ':set wrap to fold the line, gj/gk to chase him, :set nowrap to still him.')
@@ -6379,12 +6394,10 @@ def run_dungeon(term: Terminal, level: str, progress: dict,
                     dungeon.level_slug = level
                     budget        = Budget(room.budget or 20)
                     cmd_start_ans = (0, False)
-                    undo_stack.clear()
-                    redo_stack.clear()
                     edit_mode = False
                     player.edit_clip.clear()
-                    ed_undo.clear()
-                    ed_redo.clear()
+                    past.clear()
+                    ed_past.clear()
                     key_buf         = ''
                     won             = False
                     spotted_goblins      = set()
@@ -6436,8 +6449,7 @@ def run_dungeon(term: Terminal, level: str, progress: dict,
                         _push('A fill grows that text — :fill! to make it yours.')
                     else:
                         r, c = player.row, player.col
-                        ed_undo.append(_ed_snapshot(room, player))
-                        ed_redo.clear()
+                        _checkpoint()
                         existing = room.char_run_at(r, c)
                         if existing:
                             room.remove_char_run(existing)
@@ -6475,8 +6487,7 @@ def run_dungeon(term: Terminal, level: str, progress: dict,
                         if not _kind:
                             _push('')                    # backed out of the picker
                         else:
-                            ed_undo.append(_ed_snapshot(room, player))
-                            ed_redo.clear()
+                            _checkpoint()
                             # Name the line that would have done the same thing —
                             # the one thing the screen cannot show.
                             _push(_paint_cells(room, _cells, _kind)
@@ -6484,8 +6495,7 @@ def run_dungeon(term: Terminal, level: str, progress: dict,
                     elif _kind not in PAINT_KINDS:
                         _push(_paint_complaint(_kind))
                     else:
-                        ed_undo.append(_ed_snapshot(room, player))
-                        ed_redo.clear()
+                        _checkpoint()
                         _push(_paint_cells(room, _cells, _kind))
 
                 elif (_rcmd.rstrip('?!') == 'entity' or _rcmd.startswith('entity ')) \
@@ -6534,8 +6544,7 @@ def run_dungeon(term: Terminal, level: str, progress: dict,
                         if not _gone:
                             _push('Nothing here to remove.')
                         else:
-                            ed_undo.append(_ed_snapshot(room, player))
-                            ed_redo.clear()
+                            _checkpoint()
                             for _e in _gone:
                                 room.entities.remove(_e)
                             room.rebuild_indexes()
@@ -6583,8 +6592,7 @@ def run_dungeon(term: Terminal, level: str, progress: dict,
                             # before. Walls and water are skipped rather than
                             # refused, so a selection swept across a room places
                             # into the room and not into its masonry.
-                            ed_undo.append(_ed_snapshot(room, player))
-                            ed_redo.clear()
+                            _checkpoint()
                             _targets = (_entity_cells(room, player) if _vrange
                                         else [(_r, _c)])
                             _bad, _made = [], []
@@ -6639,8 +6647,7 @@ def run_dungeon(term: Terminal, level: str, progress: dict,
                 # (fills, vocabulary, who it is for, what it teaches) — plus the
                 # two positions the editor could never set at all.
                 elif _draft is not None and cmd in ('spawn', 'exit') and edit_mode:
-                    ed_undo.append(_ed_snapshot(room, player))
-                    ed_redo.clear()
+                    _checkpoint()
                     if cmd == 'spawn':
                         room.spawn_pos = (player.row, player.col)
                     else:
@@ -7877,9 +7884,8 @@ def run_dungeon(term: Terminal, level: str, progress: dict,
                             _record_jump(player, _gn_from)
                             if not _bar_paid:
                                 budget.spend(len(cmd) + 1)
-                            undo_stack.append((_gn_from[0], _gn_from[1], _gn_spent,
-                                               cmd_start_ans[0], cmd_start_ans[1]))
-                            redo_stack.clear()
+                            past.push((_gn_from[0], _gn_from[1], _gn_spent,
+                                       cmd_start_ans[0], cmd_start_ans[1]))
 
                 elif (_subst.looks_like_sg(cmd, room, player)
                       and _goblin_substitute(cmd, room, player, _push)):
@@ -7902,14 +7908,12 @@ def run_dungeon(term: Terminal, level: str, progress: dict,
                     if _ex_tok not in player.known_commands and player_name != 'admin':
                         player.error = 'E492: Not an editor command: ' + cmd
                     else:
-                        _pre = (_ed_snapshot(room, player) if edit_mode
-                                else _snapshot(room, player, budget, ans=cmd_start_ans))
+                        _pre = _state()
                         _sg_h, _sg_msg, _ns, _nl = _subst.run_ex(
                             cmd, room, player, confirm=_sub_confirm,
                             insert_row=_sub_insert_row, delete_row=_sub_delete_row)
                         if _sg_h and (_ns or _nl):
-                            (ed_undo if edit_mode else undo_stack).append(_pre)
-                            (ed_redo if edit_mode else redo_stack).clear()
+                            _history().push(_pre)
                             if not edit_mode and not _bar_paid:
                                 budget.spend(len(cmd) + 1)
                             room.rebuild_indexes()
@@ -7999,8 +8003,7 @@ def run_dungeon(term: Terminal, level: str, progress: dict,
                             budget.spend(_scost)
                             player.pending_recost_s = 0      # a fresh search is paid
                             if not from_visual:
-                                undo_stack.append(pre + (('s', _scost),))
-                                redo_stack.clear()
+                                past.push(pre + (('s', _scost),))
                             # A search LANDING fires the gate ticks THIS turn
                             # (the insert-Esc pattern): the Waypoint's plugh
                             # reveal must wake on the ? that lands you in the
@@ -8075,7 +8078,7 @@ def run_dungeon(term: Terminal, level: str, progress: dict,
                 r, c = player.row, player.col
                 if key.name == 'KEY_BACKSPACE' or str(key) == '\x7f':
                     if c > 0:
-                        ed_undo.append(_ed_snapshot(room, player))
+                        _checkpoint()
                         player.col -= 1
                         _ed_cut(room, r, player.col)
                         _merge_adjacent_char_runs(room, r)
@@ -8084,7 +8087,7 @@ def run_dungeon(term: Terminal, level: str, progress: dict,
                     if _in_fill(room, r, c):
                         _push('A fill grows that text — :fill! to make it yours.')
                     elif ch.isprintable() and len(ch) == 1:
-                        ed_undo.append(_ed_snapshot(room, player))
+                        _checkpoint()
                         _ed_cut(room, r, c)
                         room.add_char_run(CharRun(row=r, col=c,
                                                   symbols=(ch,), kind='ember'))
@@ -8274,11 +8277,8 @@ def run_dungeon(term: Terminal, level: str, progress: dict,
                 # the overstrike char for a visual r
                 visual_r_pending = False
                 if raw and raw.isprintable() and len(raw) == 1:
-                    undo_stack.append(_snapshot(room, player, budget,
-                                                row=anchor[0], col=anchor[1],
-                                                spent=player.visual_start_spent,
-                                                ans=cmd_start_ans))
-                    redo_stack.clear()
+                    _checkpoint(row=anchor[0], col=anchor[1],
+                                spent=player.visual_start_spent)
                     apply_visual_replace(room, player, anchor, cursor, vmode, raw)
                     budget.spend(2)                     # r + the char
                     player.last_visual_anchor = anchor
@@ -8377,11 +8377,8 @@ def run_dungeon(term: Terminal, level: str, progress: dict,
                     message = _pool_msg(); msg_ttl = _MSG_ROTATE_TTL
                     _render(message)
                     continue
-                undo_stack.append(_snapshot(room, player, budget,
-                                            row=anchor[0], col=anchor[1],
-                                            spent=player.visual_start_spent,
-                                            ans=cmd_start_ans))
-                redo_stack.clear()
+                _checkpoint(row=anchor[0], col=anchor[1],
+                            spent=player.visual_start_spent)
                 _r1 = min(anchor[0], cursor[0])
                 _joins = max(abs(anchor[0] - cursor[0]), 1)
                 player.row, player.col = _r1, min(anchor[1], cursor[1])
@@ -8395,7 +8392,7 @@ def run_dungeon(term: Terminal, level: str, progress: dict,
                     player.last_change = {'type': 'visual_op', 'op': 'J'}
                     _push('Joined.')
                 else:
-                    undo_stack.pop()
+                    _history().drop()
                     _push('Nothing to join.')
                 if not edit_mode:
                     _content_ticks()
@@ -8421,11 +8418,8 @@ def run_dungeon(term: Terminal, level: str, progress: dict,
                     _push('Nothing in the register.')
                     _render(message)
                     continue
-                undo_stack.append(_snapshot(room, player, budget,
-                                            row=anchor[0], col=anchor[1],
-                                            spent=player.visual_start_spent,
-                                            ans=cmd_start_ans))
-                redo_stack.clear()
+                _checkpoint(row=anchor[0], col=anchor[1],
+                            spent=player.visual_start_spent)
                 _vp_cut = apply_visual('d', anchor, cursor, vmode, room, player)
                 _reg_write(player, '"', _vp_cut, is_delete=True)
                 op_paste(room, player, _vp_clip, True, 1)
@@ -8458,11 +8452,8 @@ def run_dungeon(term: Terminal, level: str, progress: dict,
                     continue
                 _r1, _r2, _c1, _c2 = block_bounds(anchor, cursor)
                 _icol = _c1 if raw == 'I' else min(_c2 + 1, room.cols - 1)
-                undo_stack.append(_snapshot(room, player, budget,
-                                            row=anchor[0], col=anchor[1],
-                                            spent=player.visual_start_spent,
-                                            ans=cmd_start_ans))
-                redo_stack.clear()
+                _checkpoint(row=anchor[0], col=anchor[1],
+                            spent=player.visual_start_spent)
                 player.row, player.col = _r1, _icol
                 player.visual_anchor = None
                 player.mode = Mode.INSERT
@@ -8487,14 +8478,13 @@ def run_dungeon(term: Terminal, level: str, progress: dict,
                     message = _pool_msg(); msg_ttl = _MSG_ROTATE_TTL
                     _render(message)
                     continue
-                undo_stack.append(_snapshot(room, player, budget,
-                                            row=anchor[0], col=anchor[1],
-                                            spent=player.visual_start_spent,
-                                            ans=cmd_start_ans))
-                redo_stack.clear()
+                _checkpoint(row=anchor[0], col=anchor[1],
+                            spent=player.visual_start_spent)
                 clip = apply_visual(op, anchor, cursor, vmode, room, player)
                 if op == 'y':
                     _reg_write(player, '"', clip, is_delete=False)
+                    if edit_mode:
+                        _history().drop()      # nothing changed, and nothing was paid
                 elif op in ('d', 'c'):
                     _reg_write(player, '"', clip, is_delete=True)
                 if player.last_parry:
@@ -8605,8 +8595,7 @@ def run_dungeon(term: Terminal, level: str, progress: dict,
             if apply_motion(player, '+', 1, room, None, game_h=term.height - 8):
                 if not edit_mode:
                     budget.spend(1)
-                    undo_stack.append(_ent_pre)
-                    redo_stack.clear()
+                    past.push(_ent_pre)
             _render(message)
             continue
 
@@ -8649,7 +8638,7 @@ def run_dungeon(term: Terminal, level: str, progress: dict,
         # Baselines for the centralised '.'-cost + change re-cost accounting below.
         _spent_before = budget.spent
         _lc_before    = player.last_change
-        _undo_len0    = len(undo_stack)
+        _undo_len0    = len(past.undo)
         _dot_active   = False
         _dot_cost     = 0
         prev_adjacent_ids = {
@@ -8710,8 +8699,7 @@ def run_dungeon(term: Terminal, level: str, progress: dict,
                     else:
                         cost, mark = _keystroke_cost(count, motion, _cg), None
                     budget.spend(cost)
-                    undo_stack.append(prev_pos + ((mark, cost),) if mark else prev_pos)
-                    redo_stack.clear()
+                    past.push(prev_pos + ((mark, cost),) if mark else prev_pos)
 
                 if count > 1 and not count_tutorial_shown and not edit_mode and level == 'counting_crypts':
                     count_tutorial_shown = True
@@ -8753,12 +8741,11 @@ def run_dungeon(term: Terminal, level: str, progress: dict,
                 # Dynamite: explode if stepped on
                 ent = room.entity_at(player.row, player.col)
                 if not edit_mode and ent and ent.kind == 'dynamite':
-                    if undo_stack and isinstance(undo_stack[-1], tuple):
-                        _dyn_t = undo_stack.pop()
-                        pr, pc, ps = _dyn_t[0], _dyn_t[1], _dyn_t[2]
-                        undo_stack.append(_snapshot(room, player, budget,
-                                                    row=pr, col=pc, spent=ps,
-                                                    ans=cmd_start_ans))
+                    if past.undo and isinstance(past.undo[-1], tuple):
+                        # The step is already recorded, but only as a move. The
+                        # blast changes the room, so it needs the whole state.
+                        pr, pc, ps = past.undo.pop()[:3]
+                        _checkpoint(row=pr, col=pc, spent=ps)
                     message, msg_ttl = _detonate(ent, message)
                     ent = None  # consumed; fall through to normal render
 
@@ -8766,8 +8753,7 @@ def run_dungeon(term: Terminal, level: str, progress: dict,
                 if seal_door_col >= 0 and not edit_mode and player.col != seal_door_col:
                     room.cells[seal_door_row][seal_door_col] = CellType.WALL
                     seal_door_col = -1
-                    undo_stack.clear()
-                    redo_stack.clear()
+                    past.clear()
                     _push('The door seals shut behind you — there is no going back.')
 
                 # The Archivist's Library: in the hall (catalogue), approaching the
@@ -8826,8 +8812,7 @@ def run_dungeon(term: Terminal, level: str, progress: dict,
             if li is None or li[0] >= room.rows or not room.is_passable(*li):
                 _push('No previous insertion.')
             else:
-                undo_stack.append(_snapshot(room, player, budget, ans=cmd_start_ans))
-                redo_stack.clear()
+                _checkpoint()
                 player.row, player.col = li
                 begin_insert(room, player, 'i', 1)
                 player.mode = Mode.INSERT
@@ -8856,8 +8841,7 @@ def run_dungeon(term: Terminal, level: str, progress: dict,
                 if edit_mode:
                     player.mode = Mode.INSERT          # admin map-editing placement
                 elif 'insert' in player.known_commands or 'admin' in player.known_commands:
-                    undo_stack.append(_snapshot(room, player, budget, ans=cmd_start_ans))
-                    redo_stack.clear()
+                    _checkpoint()
                     begin_insert(room, player, action.get('variant', 'i'), count)
                     player.mode = Mode.INSERT
                     insert_typed = ''
@@ -8867,13 +8851,9 @@ def run_dungeon(term: Terminal, level: str, progress: dict,
                     _push('INSERT mode not learned yet.')
             elif m == 'replace':
                 if edit_mode or 'R' in player.known_commands or 'admin' in player.known_commands:
+                    _checkpoint()
                     if not edit_mode:
-                        undo_stack.append(_snapshot(room, player, budget, ans=cmd_start_ans))
-                        redo_stack.clear()
                         budget.spend(1)
-                    else:
-                        ed_undo.append(_ed_snapshot(room, player))
-                        ed_redo.clear()
                     replace_stack = []
                     player.mode = Mode.REPLACE
                     player.last_change = action
@@ -8923,9 +8903,9 @@ def run_dungeon(term: Terminal, level: str, progress: dict,
             dest = _jump_back(player) if action['dir'] == 'back' else _jump_forward(player)
             if dest is not None:
                 player.row, player.col = dest
-                budget.spend(1)
-                undo_stack.append(prev_pos)
-                redo_stack.clear()
+                if not edit_mode:
+                    budget.spend(1)
+                    past.push(prev_pos)
             else:
                 _push('Jump list: nothing that way.')
 
@@ -8954,8 +8934,7 @@ def run_dungeon(term: Terminal, level: str, progress: dict,
                     player.row, player.col = dest
                     if not edit_mode:
                         budget.spend(2)
-                        undo_stack.append(prev_pos)
-                        redo_stack.clear()
+                        past.push(prev_pos)
 
         elif action['type'] == 'macro_record':
             if not edit_mode and not _action_allowed(action, player.known_commands) and _blocked(action):
@@ -9050,19 +9029,18 @@ def run_dungeon(term: Terminal, level: str, progress: dict,
                     else:
                         cost, smark = _keystroke_cost(count, '', _scg), False
                     budget.spend(cost)
-                    undo_stack.append(prev_pos + (('s', cost),) if smark else prev_pos)
-                    redo_stack.clear()
+                    past.push(prev_pos + (('s', cost),) if smark else prev_pos)
                 else:
                     _push(f'Pattern not found: {pattern}')
 
         elif action['type'] == 'undo':
             if edit_mode:
-                done = _ed_step_n(ed_undo, ed_redo, count, room, player)
+                done = _ed_step_n(ed_past.undo, ed_past.redo, count, room, player)
                 _push(f'{done} change(s) undone.' if done else 'Nothing to undo.')
             else:
                 held = _held_key(player)
                 spot = (player.row, player.col)     # where the key slips, pre-undo
-                done = sum(_pop_history_step(undo_stack, redo_stack, room, player, budget)
+                done = sum(_pop_history_step(past.undo, past.redo, room, player, budget)
                            for _ in range(count))
                 # Keys are slippery: undoing while carrying one drops it where you
                 # stood — the undo STILL happens (you snap back to your previous
@@ -9081,9 +9059,9 @@ def run_dungeon(term: Terminal, level: str, progress: dict,
                     and _blocked(action):
                 continue
             if edit_mode:
-                done = _ed_step_n(ed_redo, ed_undo, count, room, player)
+                done = _ed_step_n(ed_past.redo, ed_past.undo, count, room, player)
             else:
-                done = sum(_pop_history_step(redo_stack, undo_stack, room, player, budget, is_redo=True)
+                done = sum(_pop_history_step(past.redo, past.undo, room, player, budget, is_redo=True)
                            for _ in range(count))
             _push(f'{done} change(s) redone.' if done else 'Already at newest change')
 
@@ -9102,8 +9080,7 @@ def run_dungeon(term: Terminal, level: str, progress: dict,
                 player.col = max(0, player.col - count)   # {n}X: the n chars west;
                 # the delete-count runs east from here = exactly those chars
             if edit_mode:
-                ed_undo.append(_ed_snapshot(room, player))
-                ed_redo.clear()
+                _checkpoint()
                 cut_items = []
                 for _ci in range(count):
                     item = _ed_cut(room, player.row, player.col + _ci)
@@ -9117,7 +9094,7 @@ def run_dungeon(term: Terminal, level: str, progress: dict,
                         _push(f'Cut 1: {_clip_desc(cut_items[0])}')
                     player.last_change = action
                 else:
-                    ed_undo.pop()
+                    _history().drop()
                     _push('Nothing to cut here.')
             elif (level == 'archivists_library' and not getattr(room, 'lib_done', None)
                   and not getattr(room, 'lib_hostile', False)
@@ -9132,8 +9109,7 @@ def run_dungeon(term: Terminal, level: str, progress: dict,
                 interacted = False
                 cur = room.entity_at(player.row, player.col)
                 if cur and cur.kind in ('chest_random', 'chest_key', 'chest_scroll'):
-                    undo_stack.append(_snapshot(room, player, budget, ans=cmd_start_ans))
-                    redo_stack.clear()
+                    _checkpoint()
                     item = _chest_loot(cur.kind)
                     _chest_sid = cur.scroll_id            # a chest may name its own scroll
                     room.kill_entity(cur)
@@ -9207,16 +9183,14 @@ def run_dungeon(term: Terminal, level: str, progress: dict,
                         else:
                             _push('The scroll case is empty — you hold every relic scroll.')
                 elif cur and cur.kind == 'door':
-                    undo_stack.append(_snapshot(room, player, budget, ans=cmd_start_ans))
-                    redo_stack.clear()
+                    _checkpoint()
                     _kill_door_group(room, cur.row, cur.col)
                     _reveal_from(room, player.row, player.col)
                     budget.spend(1)
                     _push('Door opened.')
                     interacted = True
                 elif cur and cur.kind == 'seal_door':
-                    undo_stack.append(_snapshot(room, player, budget, ans=cmd_start_ans))
-                    redo_stack.clear()
+                    _checkpoint()
                     seal_door_col = cur.col
                     seal_door_row = cur.row
                     room.remove_entity(cur)
@@ -9225,8 +9199,7 @@ def run_dungeon(term: Terminal, level: str, progress: dict,
                     _push('The door opens.')
                     interacted = True
                 elif cur and cur.kind == 'floor_key':
-                    undo_stack.append(_snapshot(room, player, budget, ans=cmd_start_ans))
-                    redo_stack.clear()
+                    _checkpoint()
                     room.kill_entity(cur)
                     _reg_write(player, '"', entity_clip(cur), is_delete=True)
                     budget.spend(1)
@@ -9234,8 +9207,7 @@ def run_dungeon(term: Terminal, level: str, progress: dict,
                     interacted = True
                 elif cur and cur.kind == 'hat':
                     # The Warden's hat is looted like any item — x it (or dl).
-                    undo_stack.append(_snapshot(room, player, budget, ans=cmd_start_ans))
-                    redo_stack.clear()
+                    _checkpoint()
                     room.kill_entity(cur); room.rebuild_indexes()
                     player.has_hat = True
                     budget.spend(1)
@@ -9268,8 +9240,7 @@ def run_dungeon(term: Terminal, level: str, progress: dict,
                 elif cur and (cur.kind in ('goblin', 'warden', 'wanderer', 'elf')
                               or (cur.kind == 'critter' and cur.swole)
                               or (cur.kind == 'archivist' and getattr(room, 'lib_hostile', False))):
-                    undo_stack.append(_snapshot(room, player, budget, ans=cmd_start_ans))
-                    redo_stack.clear()
+                    _checkpoint()
                     cur.hp -= 1
                     budget.spend(1)
                     interacted = True
@@ -9354,8 +9325,7 @@ def run_dungeon(term: Terminal, level: str, progress: dict,
                                         e.tag = ''       # no longer disguised as 'W'
                                         e.hp = 1         # revealed goblins have 1 HP
                                         e.max_hp = 1
-                                undo_stack.clear()           # verse snapshots can't restore the arena
-                                redo_stack.clear()
+                                past.clear()                 # verse snapshots can't restore the arena
                                 any_water = _room_has_water()
                                 msg_pool.clear()
                                 if any(e.alive and e.kind == 'goblin' for e in room.entities):
@@ -9378,8 +9348,7 @@ def run_dungeon(term: Terminal, level: str, progress: dict,
                     else:
                         _push(f'Hit! ({cur.hp}/{cur.max_hp} HP)')
                 elif cur and cur.kind == 'shield':
-                    undo_stack.append(_snapshot(room, player, budget, ans=cmd_start_ans))
-                    redo_stack.clear()
+                    _checkpoint()
                     room.kill_entity(cur)
                     _reg_write(player, '"', entity_clip(cur), is_delete=True)
                     budget.spend(1)
@@ -9394,8 +9363,7 @@ def run_dungeon(term: Terminal, level: str, progress: dict,
                     # The upgrade is an undo BARRIER (like the seal door): snapshots
                     # don't carry max_hp, so undoing past the pickup would revive the
                     # heart while keeping the +2 — re-grab it and stack hearts forever.
-                    undo_stack.clear()
-                    redo_stack.clear()
+                    past.clear()
                     # The +HP is yours for this run, but the upgrade only PERSISTS when
                     # the player writes (:w / :wq) — quitting with :q discards it, like
                     # any unsaved change.  Stage it here; commit at write time.
@@ -9435,15 +9403,14 @@ def run_dungeon(term: Terminal, level: str, progress: dict,
                     # already-cut state and 'u' would refund the keystroke without
                     # restoring the character (a free delete). Push it only if
                     # something was actually cut.
-                    pre_cut   = _snapshot(room, player, budget, ans=cmd_start_ans)
+                    pre_cut   = _state()
                     cut_items = []
                     for _ci in range(count):
                         cut = _split_run_at(room, player.row, player.col + _ci)
                         if cut is not None:
                             cut_items.append({'type': 'rune', 'rune': cut})
                     if cut_items:
-                        undo_stack.append(pre_cut)
-                        redo_stack.clear()
+                        past.push(pre_cut)
                         _reg_write(player, '"',
                                    _clip_from_cut_chars(cut_items, player.col), is_delete=True)
                         if is_ledge(room, player.row):
@@ -9465,8 +9432,7 @@ def run_dungeon(term: Terminal, level: str, progress: dict,
         elif not edit_mode and action['type'] == 'substitute':
             if not _action_allowed(action, player.known_commands) and _blocked(action):
                 continue
-            undo_stack.append(_snapshot(room, player, budget, ans=cmd_start_ans))
-            redo_stack.clear()
+            _checkpoint()
             begin_insert(room, player, 'S' if action.get('line') else 's', count)
             player.mode = Mode.INSERT
             insert_typed = ''
@@ -9479,8 +9445,7 @@ def run_dungeon(term: Terminal, level: str, progress: dict,
             # not mean anywhere else in this game; `:paint` took that job, and
             # the key went back to the buffer where the author's fingers expect
             # it. `S` takes the whole line, as it does everywhere.
-            ed_undo.append(_ed_snapshot(room, player))
-            ed_redo.clear()
+            _checkpoint()
             if action.get('line'):
                 _ed_clear_row(room, player.row)
                 player.col = 0
@@ -9513,8 +9478,7 @@ def run_dungeon(term: Terminal, level: str, progress: dict,
                     _kclr = (C.key_gold_fg() if _ktag == 'gold' else
                              C.key_red_fg()  if _ktag == 'red'  else
                              C.key_blue_fg() if _ktag == 'blue' else None)
-                    undo_stack.append(_snapshot(room, player, budget, ans=cmd_start_ans))
-                    redo_stack.clear()
+                    _checkpoint()
                     _render(_pool_msg())
                     _unlock_animation(term, room, player,
                                       target.row, target.col,
@@ -9539,8 +9503,7 @@ def run_dungeon(term: Terminal, level: str, progress: dict,
                 # never opened it either, and this is the same rule.
                 held = _reg_text(clip)
                 if held and held.lower() == target.password.lower():
-                    undo_stack.append(_snapshot(room, player, budget, ans=cmd_start_ans))
-                    redo_stack.clear()
+                    _checkpoint()
                     _render(_pool_msg())
                     _unlock_animation(term, room, player, target.row, target.col,
                                       _iw(term), term.height - 8, None,
@@ -9572,8 +9535,7 @@ def run_dungeon(term: Terminal, level: str, progress: dict,
                     if target.lit:
                         _push('That brazier already burns.')
                     else:
-                        undo_stack.append(_snapshot(room, player, budget, ans=cmd_start_ans))
-                        redo_stack.clear()
+                        _checkpoint()
                         target.lit = True
                         budget.spend(_keystroke_cost(count, 'p', action.get('count_given', False))
                                      + _register_prefix_cost(action))
@@ -9592,8 +9554,7 @@ def run_dungeon(term: Terminal, level: str, progress: dict,
                 # lands AND the hand empties. (p never consumes a register, so
                 # a floor paste would MINT a duplicate no cut could touch —
                 # the register-stash exploit.) Undo far enough to re-loot.
-                undo_stack.append(_snapshot(room, player, budget, ans=cmd_start_ans))
-                redo_stack.clear()
+                _checkpoint()
                 player.registers['"'] = None
                 budget.spend(_keystroke_cost(count, 'p', action.get('count_given', False))
                              + _register_prefix_cost(action))
@@ -9601,8 +9562,7 @@ def run_dungeon(term: Terminal, level: str, progress: dict,
             elif clip and any(rw.get('char_runs') or rw.get('entities') for rw in clip['rows']):
                 # One register for everything cut/yanked: lay characters back down and
                 # respawn cut creatures. count fans out copies (3p = 3 in a row).
-                undo_stack.append(_snapshot(room, player, budget, ans=cmd_start_ans))
-                redo_stack.clear()
+                _checkpoint()
                 if op_paste(room, player, clip, before, count):
                     if action.get('after_cursor') and player.col + 1 < room.cols \
                             and room.is_passable(player.row, player.col + 1):
@@ -9619,15 +9579,14 @@ def run_dungeon(term: Terminal, level: str, progress: dict,
                     # refrain opens its seal here — no extra step to wake it).
                     _content_ticks()
                 else:
-                    undo_stack.pop()
+                    _history().drop()
                     _push('Nothing pasted (no room).')
             else:
                 _push('Nothing to paste here.')
 
         elif edit_mode and action['type'] == 'paste':
             if player.edit_clip:
-                ed_undo.append(_ed_snapshot(room, player))
-                ed_redo.clear()
+                _checkpoint()
                 before = action.get('before', False)
                 reg    = player.edit_clip
                 items  = reg * count
@@ -9686,15 +9645,13 @@ def run_dungeon(term: Terminal, level: str, progress: dict,
         elif action['type'] == 'replace':
             if not edit_mode and not _action_allowed(action, player.known_commands) and _blocked(action):
                 continue
-            (ed_undo if edit_mode else undo_stack).append(
-                _ed_snapshot(room, player) if edit_mode else _snapshot(room, player, budget))
-            (ed_redo if edit_mode else redo_stack).clear()
+            _checkpoint()
             if replace_chars(room, player, action['char'], count):
                 if not edit_mode:
                     budget.spend(2 + _count_prefix_cost(count, action.get('count_given', False)))
                 player.last_change = action
             else:
-                (ed_undo if edit_mode else undo_stack).pop()
+                _history().drop()
                 _push('Nothing to replace.')
 
         elif action['type'] == 'case_char':
@@ -9702,41 +9659,37 @@ def run_dungeon(term: Terminal, level: str, progress: dict,
                 continue
             # (~ on a creature swells/shrinks it g<->G — handled inside case_char
             # via the shared engine.operator.case_entities rule.)
-            (ed_undo if edit_mode else undo_stack).append(
-                _ed_snapshot(room, player) if edit_mode else _snapshot(room, player, budget))
-            (ed_redo if edit_mode else redo_stack).clear()
+            _checkpoint()
             if case_char(room, player, count):
                 if not edit_mode:
                     budget.spend(_keystroke_cost(count, '~', action.get('count_given', False)))
                 player.last_change = action
             else:
-                (ed_undo if edit_mode else undo_stack).pop()
+                _history().drop()
                 _push('Nothing to toggle.')
 
         elif action['type'] == 'join' and not edit_mode:
             if not _action_allowed(action, player.known_commands) and _blocked(action):
                 continue
-            undo_stack.append(_snapshot(room, player, budget))
-            redo_stack.clear()
+            _checkpoint()
             gap = action.get('gap', True)
             if op_join(room, player, gap=gap, count=count):
                 budget.spend(_keystroke_cost(count, 'J' if gap else 'gJ', action.get('count_given', False)))
                 player.last_change = action
                 _push(_EDGE_OF_WORLD_MSG if room._last_build_blocked == 'edge' else 'Joined.')
             else:
-                undo_stack.pop()
+                _history().drop()
                 _push(_EDGE_OF_WORLD_MSG if room._last_build_blocked == 'edge' else 'Nothing to join.')
 
         elif action['type'] == 'sub_repeat' and not edit_mode:
             if not _action_allowed(action, player.known_commands) and _blocked(action):
                 continue
-            _pre = _snapshot(room, player, budget, ans=cmd_start_ans)
+            _pre = _state()
             _sr_msg, _ns, _nl = _subst.repeat_normal(
                 room, player, action['whole_file'], action['keep_flags'],
                 confirm=_sub_confirm, insert_row=_sub_insert_row, delete_row=_sub_delete_row)
             if _ns or _nl:
-                undo_stack.append(_pre)
-                redo_stack.clear()
+                past.push(_pre)
                 budget.spend(2 if action['whole_file'] else 1)
                 room.rebuild_indexes()
                 player.last_change = action
@@ -9755,9 +9708,7 @@ def run_dungeon(term: Terminal, level: str, progress: dict,
             if tobj is None:
                 _push('Nothing to equalize.')
             else:
-                (ed_undo if edit_mode else undo_stack).append(
-                    _ed_snapshot(room, player) if edit_mode else _snapshot(room, player, budget))
-                (ed_redo if edit_mode else redo_stack).clear()
+                _checkpoint()
                 room._last_void_falls = []
                 room._last_drowns     = []
                 changed = False
@@ -9782,9 +9733,7 @@ def run_dungeon(term: Terminal, level: str, progress: dict,
             if tobj is None:
                 _push('Nothing to indent.')
             else:
-                (ed_undo if edit_mode else undo_stack).append(
-                    _ed_snapshot(room, player) if edit_mode else _snapshot(room, player, budget))
-                (ed_redo if edit_mode else redo_stack).clear()
+                _checkpoint()
                 amount = INDENT_WIDTH if action['op'] == '>' else -INDENT_WIDTH
                 room._last_void_falls = []
                 room._last_drowns     = []
@@ -9807,9 +9756,7 @@ def run_dungeon(term: Terminal, level: str, progress: dict,
             if tobj is None:
                 _push('Nothing to operate on.')
             else:
-                (ed_undo if edit_mode else undo_stack).append(
-                    _ed_snapshot(room, player) if edit_mode else _snapshot(room, player, budget))
-                (ed_redo if edit_mode else redo_stack).clear()
+                _checkpoint()
                 op_case(room, player, tobj, action['op'])
                 if not edit_mode:
                     budget.spend(_operator_cost(action))
@@ -9826,13 +9773,12 @@ def run_dungeon(term: Terminal, level: str, progress: dict,
             if tobj is None:
                 _push('Nothing to operate on.')
             else:
-                undo_stack.append(_snapshot(room, player, budget, ans=cmd_start_ans))
-                redo_stack.clear()
+                _checkpoint()
                 reg = action.get('register', '"')
                 _op_blocked = False
                 if op == 'y':
                     _reg_write(player, reg, op_yank(room, player, tobj), is_delete=False)
-                    undo_stack.pop()          # yank does not mutate; drop snapshot
+                    _history().drop()          # yank does not mutate; drop snapshot
                     budget.spend(_operator_cost(action))
                     _push('Yanked.')
                 elif op == 'c':
@@ -9860,7 +9806,7 @@ def run_dungeon(term: Terminal, level: str, progress: dict,
                         # paid, the register keeps what it held, no undo entry is
                         # left behind, and we say what happened instead of a
                         # false 'Deleted.'.
-                        undo_stack.pop()
+                        _history().drop()
                         _op_blocked = True
                         if any(e.alive and e.edit_immune
                                and tobj.start_row <= e.row <= tobj.end_row
@@ -9879,12 +9825,11 @@ def run_dungeon(term: Terminal, level: str, progress: dict,
 
         elif edit_mode and action['type'] == 'operator':
             op     = action['op']
-            ed_undo.append(_ed_snapshot(room, player))
-            ed_redo.clear()
+            _checkpoint()
             if 'textobj' in action:
                 tobj = resolve_text_object(action['textobj'], room, player)
                 if tobj is None:
-                    ed_undo.pop()
+                    _history().drop()
                     _push('No text object here.')
                     _render(_pool_msg())
                     continue
@@ -9924,7 +9869,7 @@ def run_dungeon(term: Terminal, level: str, progress: dict,
                     verb    = 'Cut' if op in ('d', 'c') else 'Yanked'
                     _push(f'{verb} {len(items)} item(s).')
             if op == 'y':
-                ed_undo.pop()
+                _history().drop()
             else:
                 player.last_change = action
 
@@ -9955,10 +9900,10 @@ def run_dungeon(term: Terminal, level: str, progress: dict,
         # pending_recost_c — the next '.' then re-pays in full, closing the undo-refund
         # cheat (the same principle as f/;/ and search n/N).
         if (not edit_mode and not budget.frozen
-                and player.last_change is not _lc_before and len(undo_stack) > _undo_len0):
+                and player.last_change is not _lc_before and len(past.undo) > _undo_len0):
             if _dot_active:
                 budget.spent = _spent_before + _dot_cost
-            _top = undo_stack[-1]
+            _top = past.undo[-1]
             if isinstance(_top, dict):
                 _top['recost'] = ('c', budget.spent - _spent_before)
 
