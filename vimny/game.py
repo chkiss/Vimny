@@ -5089,11 +5089,12 @@ def run_dungeon(term: Terminal, level: str, progress: dict,
                 ch.append(hp)
         progress['max_hp'] = player.max_hp
         pending_hearts.clear()
-    spotted_goblins: set = set()   # id(ent) of goblins the player has seen
-    spotted_wardens: set = set()   # id(ent) of wardens the player has seen
-    engaged_entities: set = set()  # id(ent) of entities currently co-located with player
-    door_hint_shown: set = set()   # id(ent) of locked doors that showed "requires a key"
-    door_open_hint_shown: set = set()  # id(ent) of locked doors that showed "type p"
+    # By uid, never id(): undo restores CLONES, which are the same creatures.
+    spotted_goblins: set = set()   # uids of goblins the player has seen
+    spotted_wardens: set = set()   # uids of wardens the player has seen
+    engaged_entities: set = set()  # uids of entities currently co-located with player
+    door_hint_shown: set = set()   # uids of locked doors that showed "requires a key"
+    door_open_hint_shown: set = set()  # uids of locked doors that showed "type p"
     seal_door_col: int = -1   # set when seal_door is opened; seals the cell once player crosses
     seal_door_row: int = -1
     msg_pool: list = []            # combat messages for this turn (rotation buffer)
@@ -5898,7 +5899,7 @@ def run_dungeon(term: Terminal, level: str, progress: dict,
     _entry_goblins = [e for e in room._entity_by_kind.get('goblin', [])
                       if e.alive and (e.row, e.col) not in room.fog_cells]
     for e in _entry_goblins:
-        spotted_goblins.add(id(e))
+        spotted_goblins.add(e.uid)
     if _entry_goblins:
         if level == 'warden_pathfinder':
             # Two echoes disguised as the Warden — suppress the goblin count. The player
@@ -5908,7 +5909,7 @@ def run_dungeon(term: Terminal, level: str, progress: dict,
             msg_pool.append(_goblin_msg(_goblin_sighting(len(_entry_goblins))))
     for e in room._entity_by_kind.get('warden', []):
         if e.alive and (e.row, e.col) not in room.fog_cells:
-            spotted_wardens.add(id(e))
+            spotted_wardens.add(e.uid)
             msg_pool.append('You spotted a Warden!')
     if msg_pool:
         message = _pool_msg()
@@ -6024,7 +6025,7 @@ def run_dungeon(term: Terminal, level: str, progress: dict,
             msg_pool.clear()                             # drop the persistent offer
             msg_idx = 0
             msg_ttl = _MSG_ROTATE_TTL
-            _elf = next((e for e in room.entities if id(e) == _trade.get('elf_id')), None)
+            _elf = next((e for e in room.entities if e.uid == _trade.get('elf_uid')), None)
             if str(key).lower() == 'y' and player.gold < _trade['cost']:
                 _push(f'"No coin, no deal." The elf sniffs. (you have {player.gold} gold)')
                 if _elf is not None:
@@ -9321,7 +9322,7 @@ def run_dungeon(term: Terminal, level: str, progress: dict,
                                                        col=cur.col, tag='gold'))
                                 _push('The elf drops its coins as it falls.')
                                 _et = getattr(room, '_elf_trade', None)
-                                if _et and _et.get('elf_id') == id(cur):
+                                if _et and _et.get('elf_uid') == cur.uid:
                                     room._elf_trade = None   # its offer dies with it
                             room.kill_entity(cur)
                             _reg_write(player, '"', entity_clip(cur), is_delete=True)
@@ -9982,7 +9983,7 @@ def run_dungeon(term: Terminal, level: str, progress: dict,
                         _offer, _cost, _key, _res = random.choice(_ELF_TRADES)
                         _prompt = (f'The elf offers {_offer} for {_cost} gold. '
                                    'Deal? (y = yes, n = no)')
-                        room._elf_trade = {'elf_id': id(_elf), 'cost': _cost,
+                        room._elf_trade = {'elf_uid': _elf.uid, 'cost': _cost,
                                            'key': _key, 'result': _res, 'prompt': _prompt}
                         _elf.tag = 'offering'
                         break
@@ -10080,8 +10081,8 @@ def run_dungeon(term: Terminal, level: str, progress: dict,
             # Engagement: fire for any attacker now adjacent
             if attackers:
                 for _ae in attackers:
-                    if id(_ae) not in engaged_entities:
-                        engaged_entities.add(id(_ae))
+                    if _ae.uid not in engaged_entities:
+                        engaged_entities.add(_ae.uid)
                         _aname = ('Warden' if _ae.kind == 'warden' else
                                   'Archivist' if _ae.kind == 'archivist' else
                                   _creature_name(_entity_glyph(_ae)))   # zombie/demon/cat
@@ -10093,18 +10094,18 @@ def run_dungeon(term: Terminal, level: str, progress: dict,
             if not player.is_dead:
                 new_g = [e for e in room._entity_by_kind.get('goblin', [])
                          if e.alive
-                         and id(e) not in spotted_goblins
+                         and e.uid not in spotted_goblins
                          and (e.row, e.col) not in room.fog_cells]
                 for e in new_g:
-                    spotted_goblins.add(id(e))
+                    spotted_goblins.add(e.uid)
                 if new_g:
                     _push(_goblin_msg(_goblin_sighting(len(new_g))))
 
                 for e in room._entity_by_kind.get('warden', []):
                     if (e.alive
-                            and id(e) not in spotted_wardens
+                            and e.uid not in spotted_wardens
                             and (e.row, e.col) not in room.fog_cells):
-                        spotted_wardens.add(id(e))
+                        spotted_wardens.add(e.uid)
                         _push('You spotted a Warden!')
 
         if not edit_mode and budget.is_over:
@@ -10120,11 +10121,11 @@ def run_dungeon(term: Terminal, level: str, progress: dict,
                         for rw in (_reg_read(player, '"') or {}).get('rows', [])
                         for ed in rw.get('entities', ())
                     )
-                    if has_reg_key and id(ent) not in door_open_hint_shown:
-                        door_open_hint_shown.add(id(ent))
+                    if has_reg_key and ent.uid not in door_open_hint_shown:
+                        door_open_hint_shown.add(ent.uid)
                         _push('The lock waits — the key is in your hand, not in the door.')
-                    elif not has_reg_key and id(ent) not in door_hint_shown:
-                        door_hint_shown.add(id(ent))
+                    elif not has_reg_key and ent.uid not in door_hint_shown:
+                        door_hint_shown.add(ent.uid)
                         _push('This door requires a key.')
 
         # ── Pool finalization: display rotation or clear message ──────────────

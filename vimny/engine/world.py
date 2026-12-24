@@ -588,7 +588,8 @@ class Room:
 
     def move_entity(self, e: Entity, new_r: int, new_c: int) -> None:
         """Relocate an entity and keep the spatial index consistent."""
-        self._entity_map.pop((e.row, e.col), None)
+        if self._entity_map.get((e.row, e.col)) is e:   # see remove_entity — stacked entities share a slot
+            self._entity_map.pop((e.row, e.col), None)
         e.row, e.col = new_r, new_c
         if e.alive:
             self._entity_map[(e.row, e.col)] = e
