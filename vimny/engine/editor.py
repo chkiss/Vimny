@@ -192,6 +192,8 @@ def _ed_cut(room, r, c):
 
 def _ed_snapshot(room, player) -> dict:
     return {
+        'rows':        room.rows,
+        'cols':        room.cols,
         'cells':       [row[:] for row in room.cells],
         'char_runs':       [CharRun(ru.row, ru.col, ru.symbols, ru.kind) for ru in room.char_runs],
         'entities':    [clone_entity(e) for e in room.entities],
@@ -208,6 +210,8 @@ def _ed_snapshot(room, player) -> dict:
 
 def _ed_restore(room, player, snap: dict) -> None:
     room.cells       = snap['cells']
+    room.rows        = snap['rows']
+    room.cols        = snap['cols']
     room.char_runs       = snap['char_runs']
     room.entities    = snap['entities']
     room.exit_pos    = snap['exit_pos']
@@ -301,7 +305,8 @@ def _ed_row_items(room, r):
     for e in room.entities:
         if e.row == r and e.alive:
             tagged.append((e.col, {'type': 'entity', 'entity': e}))
-    return [item for _, item in sorted(tagged)]
+    # By column alone: an entity standing on a letter ties, and dicts do not order.
+    return [item for _, item in sorted(tagged, key=lambda t: t[0])]
 
 
 def _ed_clear_row(room, r):

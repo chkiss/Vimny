@@ -3110,7 +3110,7 @@ def _grandmasters_arena_tick(room, player) -> list:
     undo restores a strand and his health together); no fixed route."""
     msgs = []
     lecterns = getattr(room, '_gm_lecterns', None)
-    if not lecterns:
+    if not lecterns or room.exit_pos is None:
         return msgs
     # Band the shut sanctum seal as stonework. Derived here rather than at build
     # time because the seal rides exit_pos through the row shifts.
@@ -3324,6 +3324,8 @@ def _indentation_sanctum_tick(room, player) -> list:
     the judge can never drift. Row-agnostic via the rite's anchor line,
     STATELESS + FINAL SEAL (the hardened-chassis pattern)."""
     msgs = []
+    if room.exit_pos is None:
+        return msgs                    # the exit's own line was cut — undo brings it back
     floor_rows = [_wla_floor_text(room, r) for r in range(room.rows)]
 
     def rite_lawful():
@@ -3423,7 +3425,7 @@ def _sculpting_chambers_tick(room, player) -> list:
     exit_pos-relative, so it rides the row shifts o/O/I cause (the Manifold
     discipline); STATELESS, hence undo-safe (undoing a verse re-seals the door)."""
     target = getattr(room, '_sc_target', ())
-    if not target:
+    if not target or room.exit_pos is None:
         return []
     moved = _sc_realign_plaques(room)
     if moved:
@@ -5411,7 +5413,7 @@ def run_dungeon(term: Terminal, level: str, progress: dict,
         if level == 'indentation_sanctum':
             for _m in _indentation_sanctum_tick(room, player):
                 _push(_m)
-        if level == 'hall_of_echoes':
+        if level == 'hall_of_echoes' and room.exit_pos is not None:
             # Through an open seal: the gauntlet advances to the next chamber.
             if ((player.row, player.col) == tuple(room.exit_pos)
                     and dungeon.current_room < len(dungeon.rooms) - 1
@@ -5436,7 +5438,8 @@ def run_dungeon(term: Terminal, level: str, progress: dict,
             if _tw:                       # the goal column re-rights: glitter
                 _sc_twinkle_animation(term, room, player, _tw, _iw(term), term.height - 8)
                 room._sc_twinkle = []
-        if level == 'grandmasters_sanctum' and dungeon.current_room == 0:
+        if (level == 'grandmasters_sanctum' and dungeon.current_room == 0
+                and room.exit_pos is not None):
             # The descent needs the SEAL OPEN, not just the position: a
             # jump (G on the collapsed gate row) can park the player past
             # a barred seal — standing beyond stone is lawful, passing
@@ -7884,13 +7887,14 @@ def run_dungeon(term: Terminal, level: str, progress: dict,
                     if _ex_tok not in player.known_commands and player_name != 'admin':
                         player.error = 'E492: Not an editor command: ' + cmd
                     else:
-                        _pre = _snapshot(room, player, budget, ans=cmd_start_ans)
+                        _pre = (_ed_snapshot(room, player) if edit_mode
+                                else _snapshot(room, player, budget, ans=cmd_start_ans))
                         _sg_h, _sg_msg, _ns, _nl = _subst.run_ex(
                             cmd, room, player, confirm=_sub_confirm,
                             insert_row=_sub_insert_row, delete_row=_sub_delete_row)
                         if _sg_h and (_ns or _nl):
-                            undo_stack.append(_pre)
-                            redo_stack.clear()
+                            (ed_undo if edit_mode else undo_stack).append(_pre)
+                            (ed_redo if edit_mode else redo_stack).clear()
                             if not edit_mode and not _bar_paid:
                                 budget.spend(len(cmd) + 1)
                             room.rebuild_indexes()

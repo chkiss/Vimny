@@ -84,7 +84,9 @@ def _band_rows(room, rng) -> set:
 
 def _tear(room, player) -> list[str]:
     r0, r1, c0, c1 = room.mega['bounds']
-    torn = {(r, c) for r in room.mega['band'] for c in range(c0, c1 + 1)
+    # The bounds are fixed at build time; `dd` can have shortened the arena since.
+    torn = {(r, c) for r in room.mega['band'] if r < room.rows
+            for c in range(c0, min(c1, room.cols - 1) + 1)
             if room.cells[r][c] in (CellType.FLOOR, CellType.CORRIDOR)}
     room.torn |= torn
     buried = []                                     # minions caught over the gap fall in…
