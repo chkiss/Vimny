@@ -6260,7 +6260,12 @@ def run_dungeon(term: Terminal, level: str, progress: dict,
                         try:
                             DRAFT.save(_draft)
                         except DRAFT.DraftNameCollision as exc:
+                            # The write was refused, so the quit is too — leaving
+                            # now would take the whole session with it.
                             _push(str(exc))
+                            message = _pool_msg(); msg_ttl = _MSG_ROTATE_TTL
+                            _render(message)
+                            continue
                     elif edit_mode and player_name == 'admin':
                         path = SM.save_layout(dungeon.name, _serialize_room(room))
                         _push(f'Layout saved: {path.name}')
@@ -11233,8 +11238,13 @@ def run_overworld(term: Terminal, player: Player, progress: dict,
                     # netrw's % — a new file in forge/. It is written straight
                     # away so it exists on disk before a single edit, which is
                     # what lets the author walk away from it and come back.
-                    _d = DRAFT.new(renaming.strip(), author=player.name)
-                    DRAFT.save(_d)
+                    try:
+                        _d = DRAFT.create(renaming.strip(), author=player.name)
+                    except DRAFT.DraftNameCollision as exc:
+                        player.error = str(exc)
+                        renaming, naming_new = None, False
+                        _render()
+                        continue
                     renaming, naming_new = None, False
                     _rebuild()
                     return _done({'action': 'open_draft', 'draft': _d,
@@ -11242,10 +11252,16 @@ def run_overworld(term: Terminal, player: Player, progress: dict,
                 if ln['type'] == 'draft' and renaming.strip() and ln['draft'].ok:
                     _d = ln['draft']
                     _d.level.name = renaming.strip()
-                    DRAFT.save(_d)
-                    _rebuild()
+                    try:
+                        DRAFT.save(_d)
+                    except DRAFT.DraftNameCollision as exc:
+                        player.error = str(exc)
+                    _rebuild()                     # re-reads disk: a refused name is dropped
                 elif ln['type'] == 'custom' and renaming.strip():
-                    SM.rename_layout(ln['layout'].get('layout_name', ''), renaming.strip())
+                    if not SM.rename_layout(ln['layout'].get('layout_name', ''),
+                                            renaming.strip()):
+                        player.error = (f'Could not rename to "{renaming.strip()}" — '
+                                        'a layout may already have that name.')
                     _rebuild()
                 renaming, naming_new = None, False
             elif key.name == 'KEY_BACKSPACE' or str(key) == '\x7f':

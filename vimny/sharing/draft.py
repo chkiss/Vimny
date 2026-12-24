@@ -272,13 +272,26 @@ def save(draft: Draft) -> Path:
         other = _collision_name(dest, draft.level.name)
         raise DraftNameCollision(
             f'"{draft.level.name}" would overwrite '
-            + (f'"{other}"' if other else 'an unreadable draft')
-            + f' ({dest.name}) — pick another name')
+            + f'"{other or draft.level.name}" ({dest.name}) — pick another name')
     atomic_write(dest, F.dumps(draft.level))
     if draft.path != dest and draft.path.exists():
         draft.path.unlink()
     draft.path = dest
     return dest
+
+
+def create(name: str, author: str = '') -> Draft:
+    """A new draft, written straight to disk. Raises DraftNameCollision when a
+    draft already holds the file: `new` points a fresh draft AT that path, so
+    `save` would take the overwrite for an ordinary re-save."""
+    draft = new(name, author=author)
+    if draft.path.exists():
+        other = _collision_name(draft.path, draft.level.name)
+        raise DraftNameCollision(
+            f'"{other or draft.level.name}" already exists '
+            f'({draft.path.name}) — pick another name')
+    save(draft)
+    return draft
 
 
 def load(path: Path) -> Draft:

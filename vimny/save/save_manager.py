@@ -16,7 +16,7 @@
 #
 # SPDX-License-Identifier: GPL-3.0-or-later
 
-import json, os, re, time
+import hashlib, json, os, re, time
 from pathlib import Path
 from typing import Optional
 
@@ -84,8 +84,29 @@ def _slug(name: str) -> str:
     return re.sub(r'\s+', '_', s).lower() or 'unnamed'
 
 
+#: A save file's stem that already carries its own digest (see `_path`).
+_DIGEST_STEM = re.compile(r'[a-z0-9_]+-[0-9a-f]{8}')
+
+
 def _path(player_name: str) -> Path:
-    return SAVES_DIR / f'{_slug(player_name)}.json'
+    """The save file for a player.
+
+    The slug DROPS every character it cannot spell, so 'José' and 'Jos' — or any
+    two names in a non-Latin script — would share one file. A name that loses
+    characters therefore carries a short digest of the whole name. A save already
+    sitting at the plain slug stays where it is as long as it is this player's.
+    """
+    if _DIGEST_STEM.fullmatch(player_name):      # an unreadable save, listed by its stem
+        return SAVES_DIR / f'{player_name}.json'
+    plain = SAVES_DIR / f'{_slug(player_name)}.json'
+    name = player_name.strip()
+    if re.fullmatch(r'[a-zA-Z0-9\s]+', name):
+        return plain
+    data, _err = _read_json_or_bak(plain)
+    if data is not None and data.get('player_name') == player_name:
+        return plain
+    digest = hashlib.sha256(name.lower().encode('utf-8')).hexdigest()[:8]
+    return SAVES_DIR / f'{_slug(name)}-{digest}.json'
 
 
 # ── Atomic write + backup-recovery reads ───────────────────────────────────────
@@ -109,16 +130,19 @@ def atomic_write(path: Path, text: str) -> None:
 
 
 def _read_json_or_bak(p: Path):
-    """(data, error): read JSON at p, falling back to its `.bak`. Returns
-    (None, reason) when both are gone or unreadable."""
+    """(data, error): read the JSON OBJECT at p, falling back to its `.bak`.
+    Returns (None, reason) when both are gone or unreadable — and valid JSON
+    that is not an object is unreadable too: every caller reads fields off it."""
     for cand in (p, p.with_name(p.name + '.bak')):
         try:
             with open(cand, encoding='utf-8') as f:
-                return json.load(f), ''
+                data = json.load(f)
         except FileNotFoundError:
             continue
         except (json.JSONDecodeError, UnicodeDecodeError, OSError):
             continue
+        if isinstance(data, dict):
+            return data, ''
     return None, 'could not read this file'
 
 
@@ -158,7 +182,8 @@ def list_saves() -> list[dict]:
         data, err = _read_json_or_bak(p)
         if data is None:
             loaded.append((p.stat().st_mtime if p.exists() else 0.0,
-                           {'player_name': p.stem.replace('_', ' ').title(),
+                           {'player_name': (p.stem if _DIGEST_STEM.fullmatch(p.stem)
+                                            else p.stem.replace('_', ' ').title()),
                             '_corrupt': err}))
             continue
         sort_key = data.get('last_loaded')
@@ -223,12 +248,16 @@ def load_player_name(data: Optional[dict]) -> str:
 
 
 def delete_save(player_name: str) -> bool:
-    """Delete the save file for player_name. Returns True if deleted."""
+    """Delete the save file for player_name. Returns True if deleted.
+
+    The `.bak` goes with it: `load_for` falls back to the backup, so one left
+    behind would bring the deleted adventurer straight back."""
     p = _path(player_name)
-    if p.exists():
-        p.unlink()
-        return True
-    return False
+    existed = p.exists()
+    for f in (p, p.with_name(p.name + '.bak')):
+        if f.exists():
+            f.unlink()
+    return existed
 
 
 # ── Layout I/O (admin level-design tool) ──────────────────────────────────────
@@ -265,7 +294,8 @@ def delete_layout(name: str) -> bool:
 
 
 def rename_layout(old_name: str, new_name: str) -> bool:
-    """Rename a saved layout (netrw R). Returns True on success."""
+    """Rename a saved layout (netrw R). Returns True on success; False — with
+    nothing touched — when another layout already holds the new name's file."""
     new_name = new_name.strip()
     src = LAYOUTS_DIR / f'{_slug(old_name)}.json'
     if not new_name or not src.exists():
@@ -273,8 +303,10 @@ def rename_layout(old_name: str, new_name: str) -> bool:
     data, _err = _read_json_or_bak(src)
     if data is None:
         return False
-    data['layout_name'] = new_name
     dst = LAYOUTS_DIR / f'{_slug(new_name)}.json'
+    if dst != src and dst.exists():
+        return False
+    data['layout_name'] = new_name
     atomic_write(dst, json.dumps(data, indent=2))
     if dst != src:
         src.unlink()
